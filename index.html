@@ -29,6 +29,46 @@
       <button id="reroll" type="button" class="ghost" disabled>Redraw doodle</button>
       <button id="flip" type="button" class="ghost" hidden>Flip face</button>
     </div>
+    <div>
+      <label for="reprompt">Ideas for Claude (optional)</label>
+      <textarea id="reprompt" rows="2" placeholder="make it a dragon, mostly red"></textarea>
+    </div>
+    <div class="row">
+      <button id="claudeDraw" type="button" disabled><span class="spinner" aria-hidden="true"></span><span>Draw with Claude</span></button>
+      <button id="claudeCancel" type="button" class="ghost" hidden>Cancel</button>
+    </div>
+    <details class="linkbox" id="linkBox">
+      <summary>Link Claude <span class="muted" id="linkState">(not linked)</span></summary>
+      <div class="panel">
+        <p class="note">Calls go straight from your browser to Anthropic with your own API key and use your API credits. The key is sent nowhere else.</p>
+        <div>
+          <label for="apiKey">Anthropic API key</label>
+          <div class="row"><input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..."></div>
+        </div>
+        <div>
+          <label for="model">Model</label>
+          <div class="row"><select id="model"></select></div>
+        </div>
+        <div class="check"><input id="remember" type="checkbox"><label for="remember">Remember on this device</label></div>
+        <div class="row">
+          <button id="linkSave" type="button"><span class="spinner" aria-hidden="true"></span><span>Link and test</span></button>
+          <button id="linkForget" type="button" class="ghost">Forget key</button>
+        </div>
+      </div>
+    </details>
+    <details class="linkbox" id="libBox">
+      <summary>Block library <span class="muted" id="libCount"></span></summary>
+      <div class="panel">
+        <p class="note">Claude builds each card's art from these blocks and draws new ones when a card needs them. Built-in blocks come from the Doodle Card Library; yours are saved in this browser. Export to back them up or share them.</p>
+        <p class="note" id="libNote" role="status"></p>
+        <div class="row">
+          <button id="libExport" type="button" class="ghost">Export library</button>
+          <button id="libImport" type="button" class="ghost">Import library</button>
+          <input id="libFile" type="file" accept=".json,application/json" hidden>
+        </div>
+        <ul class="tiles" id="libGrid" aria-label="Blocks"></ul>
+      </div>
+    </details>
   </section>
   <section class="panel fallback" id="fallback" hidden aria-label="Paste card data">
     <div class="status" id="fbMsg">Scryfall cannot be reached from this page. Use the manual route instead:</div>
@@ -37,7 +77,7 @@
       <li>Select all, copy, and paste it below.</li>
     </ol>
     <label for="fbText">Card data (JSON) from Scryfall</label>
-    <textarea id="fbText" rows="5" spellcheck="false" placeholder='{"object":"card", ...}'></textarea>
+    <textarea id="fbText" class="code" rows="5" spellcheck="false" placeholder='{"object":"card", ...}'></textarea>
     <div class="row"><button id="fbUse" type="button">Use pasted card</button></div>
   </section>
   <section class="stage" aria-label="Doodle card">
@@ -51,8 +91,13 @@
       </div>
       <div class="skel" id="cardSkel" hidden aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="s4"></i></div>
     </div>
+    <div class="plan" id="planBox" hidden>
+      <div class="plan-title">Claude's plan</div>
+      <p class="plan-alt" id="planAlt"></p>
+      <ul class="plan-list" id="planList"></ul>
+    </div>
   </section>
-  <footer class="foot">Card text comes from the Scryfall API. Magic: The Gathering is a trademark of Wizards of the Coast. Unofficial fan project, not endorsed by Scryfall or Wizards of the Coast. No Scryfall images are used or altered; the art is drawn by this page.</footer>
+  <footer class="foot">Card text comes from the Scryfall API. Magic: The Gathering is a trademark of Wizards of the Coast. Unofficial fan project, not endorsed by Scryfall or Wizards of the Coast. No Scryfall images are used or altered; the art is drawn by this page from the Doodle Card Library templates, which Claude can pick when you link your own Anthropic key.</footer>
 </main>
 <script type="module" src="/src/main.js"></script>
 </body>
