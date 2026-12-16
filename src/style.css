@@ -1,9 +1,9 @@
 /* Tokens from the Lantern Deep Card Library design system (tokens.json). One dark theme: the page is the cavern. */
 :root{
   color-scheme:dark;
-  --ui-bg:#070D16;--ui-glow:#123447;--ui-ink:#DCE8EA;--ui-muted:#93A9B2;--ui-field:#0F1C2A;--ui-line:#2C4655;
+  --ui-bg:#070D16;--ui-glow:#123447;--ui-ink:#DCE8EA;--ui-muted:#93A9B2;--ui-field:#0F1C2A;--ui-line:#527484;
   --skeleton-a:#12202E;--skeleton-b:#1E3446;--link:#8FE3EE;
-  --card:#0D1824;--card-deep:#08111B;--surface:#122334;--ink:#D9E6E8;--muted:#93A9B2;--edge:#02040A;--stone:#3D6170;
+  --card:#0D1824;--card-deep:#08111B;--surface:#122334;--ink:#D9E6E8;--muted:#93A9B2;--edge:#02040A;--stone:#55808F;
   --accent:#F2C46B;--glow:#76E4F2;--focus:#76E4F2;
   --mana-w:#F4EBC8;--mana-u:#9CCFEA;--mana-b:#B9A9B8;--mana-r:#F0A58A;--mana-g:#A8D5A0;--mana-c:#E0DCD0;
   --font-display:"IM Fell English SC",Georgia,serif;--font-text:"Alegreya",Georgia,serif;
@@ -60,7 +60,7 @@ button.small{min-height:44px;font-size:15px;padding:0 12px;align-self:flex-start
 
 /* CardFrame: sizes are % of card width (cqw), reference width 500px */
 .stage{display:flex;flex-direction:column;align-items:center;gap:14px}
-.frame{position:relative;width:100%;max-width:500px;aspect-ratio:5/7}
+.frame{position:relative;width:100%;max-width:500px;aspect-ratio:5/7;container-type:inline-size}
 .card{position:absolute;inset:0;container-type:inline-size;background:linear-gradient(180deg,var(--card),var(--card-deep));color:var(--ink);border:var(--border-frame) solid var(--edge);box-shadow:inset 0 0 0 1.5px var(--stone),0 18px 50px rgba(0,0,0,.55),0 0 60px rgba(118,228,242,.07);border-radius:var(--radius-card);padding:3.6cqw;display:flex;flex-direction:column;gap:2cqw;overflow:hidden}
 .card.filtered{filter:grayscale(1) contrast(1.15)}
 .title,.type,.rules,.pt{border:var(--border-box) solid var(--stone);box-shadow:0 0 0 2px var(--edge);background:var(--surface)}
