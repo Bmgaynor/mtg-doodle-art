@@ -1,57 +1,52 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
-import { COLOR_KEYS, GROUND_KEYS } from './art.js';
+import { SCENE, GLOW } from './art.js';
 
 /* ---------- Claude art: the user's own key, called straight from the browser ---------- */
 // Loaded on demand (dynamic import) so the SDK only downloads for people who link Claude.
-// Two small calls: planCard() lays out blocks, drawBlocks() draws any the library is missing.
+// One streamed call per card: Claude paints the whole scene as SVG and writes the story's next chapter.
 
 function client(apiKey) {
   if (!apiKey) { throw new Error('Link Claude first: paste your Anthropic API key.'); }
   return new Anthropic({ apiKey: apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
 }
 
-var MAX_CATALOG = 150;
-function catalog(blocks) {
-  return blocks.slice(0, MAX_CATALOG).map(function (b) {
-    return '- ' + b.id + ': ' + b.name + ' (' + b.tags.join(', ') + '; about ' + Math.round(b.size[0]) + 'x' + Math.round(b.size[1]) + ')';
-  }).join('\n');
-}
-var PLAN_SYSTEM = [
-  'You plan doodle art for a Magic: The Gathering proxy card by placing building blocks in a 440x380 art box (x to the right, y down, center 220,190).',
-  'Each block is placed by its center at x,y; scale 1 is the natural size shown in the catalog. rotate is in degrees; flip mirrors it.',
-  'List blocks back to front. 3 to 12 blocks. main and accent color each block: W white, U blue, B black, R red, G green, C colorless. ground is the background (multi for two or more colors).',
-  'Reuse catalog blocks. If the card really needs something missing, add up to 3 newBlocks (kebab-case id, short name, one-line description of a simple drawing) and use those ids in blocks; a new block is about 200x200 at scale 1.',
-  'Invent an original scene from the card name, type and rules text; never recreate the published card art. Follow the user\'s ideas when given.',
-  'alt: one short sentence describing the finished doodle.'
-].join('\n');
-var DRAW_SYSTEM = [
-  'You draw building blocks for doodle Magic: The Gathering proxy cards, one SVG per block.',
-  '- <svg viewBox="0 0 200 200">, the subject centered on 100,100 and filling most of the box.',
-  '- Thick ink outlines are applied for you (stroke #1F2430, width 5, round). Flat fills only.',
-  '- Fills: MAIN and ACCENT (replaced with the card\'s colors), #FFFFFF, #1F2430 or #F7E04A. fill="none" for lines.',
-  '- Elements: g, path, circle, ellipse, rect, polygon, polyline, line. No text, gradients, filters, images or styles.',
-  '- Chunky, friendly, simple: 4 to 30 shapes, like a confident marker doodle. Original drawings only.'
+var PALETTE = Object.keys(SCENE).map(function (k) { return k + ' ' + SCENE[k]; }).join(', ');
+var GLOWS = Object.keys(GLOW).map(function (k) { return k + ' ' + GLOW[k]; }).join(', ');
+
+var SYSTEM = [
+  'You paint the art for one Magic: The Gathering proxy card as a single SVG scene. Every card is one page of the same illustrated story.',
+  '',
+  'The world: Lantern Deep, an endless underground ruin. Gothic stone arches crumble under hanging roots; glowing fungi, bulb plants and drifting spores are the only light besides the wanderer\'s lantern. The mood is melancholic, quiet and creepy-cute: eerie but tender, never gory.',
+  'The wanderer appears in every scene, small, usually in the foreground or middle distance: a hooded traveler in a ragged slate-blue cloak, two pale feathery moth antennae poking out of the hood, a dark hollow for a face with two small warm amber eyes, carrying a lantern on a crooked staff that glows #FFD27A. Keep this design the same in every painting. It is your own original character, not any character from an existing game.',
+  'The card\'s subject (the creature, spell, place or object the card is about) is what the wanderer meets on this page. Make it the focal point. Invent an original scene from the card\'s name, type and rules text; never recreate or describe the published card art.',
+  '',
+  'Style: hand-drawn 2D game art. Crisp dark ink linework (stroke #02040A, width 1.5 to 3, round joins) on the mid and near layers; flat painted fills with soft gradients; layered parallax depth (distant arcade or cavern wall in pale misty teal, a mid layer with the subject and ruins, a near layer of dark silhouetted rocks, roots and ferns framing the edges); fog bands between layers; soft bioluminescent glows (radial gradients fading to transparent) around light sources; scattered glowing motes.',
+  'Palette: deep midnight blue and teal. Base colors: ' + PALETTE + '. Bioluminescent accent by card color: ' + GLOWS + ' (use the card\'s colors for glows; a colorless card uses C). Saturated color only in the glows.',
+  '',
+  'SVG rules:',
+  '- Return a complete <svg viewBox="0 0 440 380"> that fills the whole box (paint a full background first). The edges may be cropped slightly.',
+  '- Allowed elements only: svg, g, defs, path, circle, ellipse, rect, polygon, polyline, line, linearGradient, radialGradient, stop, clipPath, filter, feGaussianBlur, feTurbulence, feDisplacementMap, feColorMatrix, feMerge, feMergeNode, feOffset, feBlend, feComposite.',
+  '- Colors as hex only (#RRGGBB). Reference gradients, clip paths and filters with url(#id) using ids defined in the same SVG. No text, images, use, href, style attributes or CSS, scripts or external references.',
+  '- Rich but bounded: about 80 to 250 elements, under 60 KB. Do not add grain or a vignette; the page adds them.',
+  '',
+  'Also write:',
+  '- alt: one sentence describing the painting for a screen reader.',
+  '- chapter: one or two short sentences, in past tense, telling what happened to the wanderer on this page. Continue the story so far when it is given. Do not quote or paraphrase the card\'s rules text, and never put it in the painting.'
 ].join('\n');
 
-var PlanSchema = z.object({
-  alt: z.string(),
-  ground: z.enum(GROUND_KEYS),
-  blocks: z.array(z.object({
-    block: z.string(), x: z.number(), y: z.number(), scale: z.number(), rotate: z.number(), flip: z.boolean(),
-    main: z.enum(COLOR_KEYS), accent: z.enum(COLOR_KEYS)
-  })),
-  newBlocks: z.array(z.object({ id: z.string(), name: z.string(), description: z.string() }))
-});
-var BlocksSchema = z.object({
-  blocks: z.array(z.object({ id: z.string(), name: z.string(), tags: z.array(z.string()), svg: z.string() }))
-});
+var SceneSchema = z.object({ alt: z.string(), chapter: z.string(), svg: z.string() });
 
-function cardBrief(card, v, reprompt) {
+function brief(o) {
+  var card = o.card, v = o.view;
   var cols = (card.colors && card.colors.length ? card.colors : card.color_identity || []).join('') || 'colorless';
   var lines = ['Name: ' + v.name, 'Type line: ' + v.type, 'Colors: ' + cols, 'Rules text: ' + (v.text || '(none)')];
-  if (reprompt) { lines.push('', 'Ideas from the user: ' + reprompt); }
+  if (v.flavor) { lines.push('Flavor text: ' + v.flavor); }
+  if (v.pt) { lines.push('Power/toughness or loyalty: ' + v.pt); }
+  if (o.story) { lines.push('', 'The story so far, as the user tells it:', o.story); }
+  if (o.chapters && o.chapters.length) { lines.push('', 'Earlier pages, oldest first:'); o.chapters.forEach(function (c, i) { lines.push((i + 1) + '. ' + c); }); }
+  if (o.reprompt) { lines.push('', 'Ideas from the user for this page: ' + o.reprompt); }
   return lines.join('\n');
 }
 
@@ -71,29 +66,23 @@ export async function testKey(apiKey, model, signal) {
   catch (e) { throw friendly(e); }
 }
 
-function ask(o, system, schema, effort, content) {
-  return client(o.apiKey).beta.messages.parse({
-    model: o.model,
-    max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort: effort, format: betaZodOutputFormat(schema) },
-    system: system,
-    messages: [{ role: 'user', content: content }]
-  }, { signal: o.signal }).then(function (res) {
-    if (res.stop_reason === 'refusal') { throw new Error('Claude declined this one. Try different ideas in the prompt box.'); }
-    if (!res.parsed_output) { throw new Error('Claude replied in an unexpected format. Try again.'); }
-    return res.parsed_output;
-  }, function (e) { throw friendly(e); });
-}
-
-// Step 1: { alt, ground, blocks: [...], newBlocks: [{ id, name, description }] }.
-export function planCard(o) {
-  return ask(o, PLAN_SYSTEM + '\n\nCatalog:\n' + catalog(o.blocks), PlanSchema, 'low', cardBrief(o.card, o.view, o.reprompt));
-}
-
-// Step 2: { blocks: [{ id, name, tags, svg }] } for the requested new blocks.
-export function drawBlocks(o) {
-  var list = o.requests.map(function (b) { return '- ' + b.id + ' (' + b.name + '): ' + b.description; }).join('\n');
-  return ask(o, DRAW_SYSTEM, BlocksSchema, 'medium', 'Card: ' + o.view.name + ' (' + o.view.type + ')\n\nDraw these blocks:\n' + list);
+// { alt, chapter, svg }. Streamed, because a painted scene is a long answer.
+export async function paintScene(o) {
+  var res;
+  try {
+    var stream = client(o.apiKey).beta.messages.stream({
+      model: o.model,
+      max_tokens: 64000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'medium', format: betaZodOutputFormat(SceneSchema) },
+      system: SYSTEM,
+      messages: [{ role: 'user', content: brief(o) }]
+    }, { signal: o.signal });
+    res = await stream.finalMessage();
+  } catch (e) { throw friendly(e); }
+  if (res.stop_reason === 'refusal') { throw new Error('Claude declined this one. Try different ideas in the prompt box.'); }
+  if (res.stop_reason === 'max_tokens') { throw new Error('The painting ran too long and was cut off. Try again.'); }
+  if (!res.parsed_output) { throw new Error('Claude replied in an unexpected format. Try again.'); }
+  return res.parsed_output;
 }

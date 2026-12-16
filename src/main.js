@@ -1,6 +1,6 @@
 import './style.css';
-import { drawArt, renderPlan, renderBlock, normalizePlan, blockMap } from './art.js';
-import { allBlocks, saveBlocks, deleteBlock, getPlan, savePlan, exportLibrary, importLibrary, persistent } from './library.js';
+import { drawArt, renderScene } from './art.js';
+import { allScenes, getScene, saveScene, deleteScene, exportLibrary, importLibrary, persistent } from './library.js';
 import { parseInput, cardUrl, getCard } from './scryfall.js';
 import { appendMana } from './mana.js';
 import { MODELS, saveKey, loadKey, forgetKey, saveModel, loadModel } from './keys.js';
@@ -8,22 +8,20 @@ var llm = function () { return import('./llm.js'); };
 
 var $ = function (id) { return document.getElementById(id); };
 var card = null, face = 0, busy = false, redraw = 0;
-var claudePlan = null;     // Claude's plan for the current face, or null to show the built-in doodle
-var drawing = null;        // AbortController while Claude is working
-var blocks = [], lib = {};  // every block (built-ins + library) as a list and by id
+var page = null;           // Claude's saved page for the current face ({ scene, ... }), or null to show the built-in scene
+var painting = null;       // AbortController while Claude is painting
+var story = [];            // every saved page, oldest first
 
-function planKey(c, f) { return (c.id || c.name) + ':' + f; }
-async function refreshLibrary() {
-  blocks = await allBlocks(); lib = blockMap(blocks);
-  $('libCount').textContent = '(' + blocks.length + ')';
-  if ($('libBox').open) { renderLibrary(); }
+function pageKey(c, f) { return (c.id || c.name) + ':' + f; }
+async function refreshStory() {
+  story = await allScenes();
+  $('libCount').textContent = '(' + story.length + (story.length === 1 ? ' page)' : ' pages)');
+  if ($('libBox').open) { renderStory(); }
 }
-async function loadPlan(c, f) {
-  var rec = await getPlan(planKey(c, f));
-  return rec ? normalizePlan(rec.plan, lib) : null;   // re-validate on every load
-}
-// Older versions cached Claude's picks in localStorage; the library replaces that.
-try { (JSON.parse(localStorage.getItem('art:index')) || []).forEach(function (k) { localStorage.removeItem(k); }); localStorage.removeItem('art:index'); } catch (e) { /* ignore */ }
+async function loadPage(c, f) { return (await getScene(pageKey(c, f))) || null; }
+// The story text the user writes, kept in this browser.
+try { $('story').value = localStorage.getItem('story:text') || ''; } catch (e) { /* storage may be unavailable */ }
+$('story').addEventListener('input', function () { try { localStorage.setItem('story:text', $('story').value); } catch (e) { /* ignore */ } });
 
 function symbols(el, text) {
   el.textContent = '';
@@ -54,7 +52,7 @@ function setBusy(on) {
   busy = on;
   $('make').disabled = on; $('make').classList.toggle('busy', on);
   $('cardSkel').hidden = !on;
-  $('progress').classList.toggle('on', on || !!drawing);
+  $('progress').classList.toggle('on', on || !!painting);
 }
 function show() {
   var v = view();
@@ -63,8 +61,8 @@ function show() {
   $('cType').textContent = v.type;
   symbols($('cRules'), v.text);
   $('cPt').hidden = v.pt === ''; $('cPt').textContent = v.pt;
-  $('cArt').innerHTML = claudePlan ? renderPlan(claudePlan, lib, claudePlan.alt || 'Doodle for ' + v.name) : drawArt(card, v, redraw, face);
-  showPlan();
+  $('cArt').innerHTML = page ? renderScene(page.scene, page.scene.alt || 'Painting for ' + v.name) : drawArt(card, v, redraw, face);
+  showChapter();
   $('flip').hidden = !(card.card_faces && card.card_faces.length > 1 && !card.image_uris);
   $('reroll').disabled = false;
   syncClaude();
@@ -78,7 +76,7 @@ $('fbUse').addEventListener('click', async function () {
   var st = $('status'), c;
   try { c = JSON.parse($('fbText').value); } catch (e) { c = null; }
   if (!c || c.object !== 'card') { st.textContent = 'That is not Scryfall card data. Copy the whole page of text from the link above.'; return; }
-  card = c; face = 0; redraw = 0; claudePlan = await loadPlan(card, face); show();
+  card = c; face = 0; redraw = 0; page = await loadPage(card, face); show();
   st.textContent = 'Loaded ' + card.name + ' (' + String(card.set).toUpperCase() + ' #' + card.collector_number + ') from the pasted Scryfall data.';
 });
 async function make() {
@@ -89,7 +87,7 @@ async function make() {
   var url = cardUrl(p);
   setBusy(true); st.textContent = 'Asking Scryfall...';
   try {
-    card = await getCard(url); face = 0; redraw = 0; claudePlan = await loadPlan(card, face);
+    card = await getCard(url); face = 0; redraw = 0; page = await loadPage(card, face);
     show();
     st.textContent = 'Loaded ' + card.name + ' (' + String(card.set).toUpperCase() + ' #' + card.collector_number + ') from Scryfall.';
   } catch (e) {
@@ -105,15 +103,16 @@ $('make').addEventListener('click', make);
 $('link').addEventListener('keydown', function (e) { if (e.key === 'Enter') { make(); } });
 $('flip').addEventListener('click', async function () {
   if (!card) { return; }
-  face = (face + 1) % card.card_faces.length; redraw = 0; claudePlan = await loadPlan(card, face); show();
+  face = (face + 1) % card.card_faces.length; redraw = 0; page = await loadPage(card, face); show();
 });
-$('reroll').addEventListener('click', function () { if (card) { claudePlan = null; redraw++; show(); } });
+// Repaint shows a fresh built-in scene; Claude's saved page stays in the story.
+$('reroll').addEventListener('click', function () { if (card) { page = null; redraw++; show(); } });
 $('bw').addEventListener('change', function () { $('card').classList.toggle('filtered', $('bw').checked); });
 
-/* ---------- Link Claude + Draw with Claude ---------- */
+/* ---------- Link Claude + Paint with Claude ---------- */
 function syncClaude() {
   var linked = !!loadKey().key;
-  $('claudeDraw').disabled = !linked || !card || !!drawing;
+  $('claudeDraw').disabled = !linked || !card || !!painting;
   $('claudeDraw').title = linked ? '' : 'Link Claude first (below).';
   $('linkState').textContent = linked ? '(linked)' : '(not linked)';
 }
@@ -138,7 +137,7 @@ $('linkSave').addEventListener('click', async function () {
   btn.disabled = true; btn.classList.add('busy'); st.textContent = 'Checking your key with Anthropic...';
   try {
     await (await llm()).testKey(key, $('model').value);
-    st.textContent = 'Claude is linked. Load a card and press Draw with Claude.';
+    st.textContent = 'Claude is linked. Load a card and press Paint with Claude.';
   } catch (e) {
     forgetKey();
     st.textContent = e.message;
@@ -152,8 +151,8 @@ $('linkForget').addEventListener('click', function () {
   syncClaude();
   $('status').textContent = 'Key removed from this browser.';
 });
-function setDrawing(ctrl) {
-  drawing = ctrl;
+function setPainting(ctrl) {
+  painting = ctrl;
   var on = !!ctrl;
   $('claudeDraw').classList.toggle('busy', on);
   $('claudeCancel').hidden = !on;
@@ -162,103 +161,84 @@ function setDrawing(ctrl) {
   $('progress').classList.toggle('on', on || busy);
   syncClaude();
 }
-// Claude makes a plan from the library's blocks, draws any new blocks it asked for, then the page renders it.
+// Claude paints the scene and writes the next chapter; the page cleans it, saves it to the story, and shows it.
 $('claudeDraw').addEventListener('click', async function () {
-  if (!card || drawing) { return; }
+  if (!card || painting) { return; }
   var st = $('status');
-  var forCard = card, forFace = face, v = view();
+  var forCard = card, forFace = face, v = view(), key = pageKey(forCard, forFace);
+  var earlier = story.filter(function (s) { return s.key !== key && s.scene.chapter; }).slice(-8).map(function (s) { return s.scene.chapter; });
   var ctrl = new AbortController();
-  var o = { apiKey: loadKey().key, model: $('model').value, card: forCard, view: v, reprompt: $('reprompt').value.trim(), blocks: blocks, signal: ctrl.signal };
-  setDrawing(ctrl);
-  st.textContent = 'Planning ' + v.name + '...';
+  setPainting(ctrl);
+  st.textContent = 'Claude is painting ' + v.name + '. A full scene takes a minute or two.';
   try {
-    var m = await llm();
-    var raw = await m.planCard(o);
-    var wanted = raw.newBlocks.filter(function (b) { return !lib[b.id]; }).slice(0, 3);
-    var created = [], made = 0;
-    if (wanted.length) {
-      st.textContent = 'Drawing ' + wanted.length + ' new block' + (wanted.length > 1 ? 's' : '') + '...';
-      var drawn = await m.drawBlocks(Object.assign({}, o, { requests: wanted }));
-      var res = await saveBlocks(drawn.blocks, { source: 'claude', forCard: v.name });
-      made = res.saved.length;
-      raw.blocks.forEach(function (b) { if (res.ids[b.block]) { b.block = res.ids[b.block]; } });
-      created = res.saved.map(function (b) { return b.id; });
-      await refreshLibrary();
-    }
-    raw.created = created;
-    var plan = normalizePlan(raw, lib);
-    if (!plan) { throw new Error('Claude\'s plan had no blocks the page can draw. Try again.'); }
-    await savePlan(planKey(forCard, forFace), plan, o.model);
-    if (card === forCard && face === forFace) { claudePlan = plan; show(); }
-    var lost = wanted.length - made;
-    st.textContent = 'Done: ' + plan.blocks.length + ' blocks' + (made ? ', ' + made + ' new saved to your library' : '') + (lost > 0 ? ' (' + lost + ' new block' + (lost > 1 ? 's' : '') + ' could not be used)' : '') + '.';
+    var scene = await (await llm()).paintScene({
+      apiKey: loadKey().key, model: $('model').value, card: forCard, view: v, signal: ctrl.signal,
+      reprompt: $('reprompt').value.trim(), story: $('story').value.trim(), chapters: earlier
+    });
+    var rec = await saveScene(key, { name: v.name, set: forCard.set, num: forCard.collector_number }, scene, $('model').value);
+    await refreshStory();
+    if (card === forCard && face === forFace) { page = rec; show(); }
+    st.textContent = 'Painted ' + v.name + ' and added it to your story as page ' + (story.findIndex(function (s) { return s.key === key; }) + 1) + '.';
   } catch (e) {
-    st.textContent = e.cancelled ? 'Stopped. The art was not changed.' : e.message;
+    st.textContent = e.cancelled ? 'Stopped. The art was not changed.' : (/painting|shapes/.test(e.message) ? 'Claude\'s painting could not be used (' + e.message + '). Try again.' : e.message);
   } finally {
-    setDrawing(null);
+    setPainting(null);
   }
 });
-$('claudeCancel').addEventListener('click', function () { if (drawing) { drawing.abort(); } });
+$('claudeCancel').addEventListener('click', function () { if (painting) { painting.abort(); } });
 
-/* ---------- the plan, read-only, under the card ---------- */
-var COLOR_WORD = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'gray' };
-function showPlan() {
-  $('planBox').hidden = !claudePlan;
-  if (!claudePlan) { return; }
-  $('planAlt').textContent = claudePlan.alt;
-  var ul = $('planList');
-  ul.textContent = '';
-  claudePlan.blocks.forEach(function (b) {
-    var li = document.createElement('li');
-    var block = lib[b.block];
-    li.textContent = COLOR_WORD[b.main] + ' ' + (block ? block.name : b.block) + (claudePlan.created.indexOf(b.block) >= 0 ? ' (new)' : '');
-    ul.appendChild(li);
-  });
+/* ---------- this page's chapter, under the card ---------- */
+function showChapter() {
+  var on = !!(page && page.scene.chapter);
+  $('chapterBox').hidden = !on;
+  if (!on) { return; }
+  var n = story.findIndex(function (s) { return s.key === page.key; });
+  $('chapterNum').textContent = n >= 0 ? 'Page ' + (n + 1) : 'Page';
+  $('chapterText').textContent = page.scene.chapter;
 }
 
-/* ---------- the block library panel ---------- */
-var SOURCE = { builtin: 'Built-in', claude: 'Claude', import: 'Imported' };
-function renderLibrary() {
-  var grid = $('libGrid');
-  grid.textContent = '';
-  blocks.forEach(function (b) {
+/* ---------- the story panel: every saved page, in order ---------- */
+function renderStory() {
+  var list = $('libGrid');
+  list.textContent = '';
+  $('libEmpty').hidden = story.length > 0;
+  story.forEach(function (s, i) {
     var tile = document.createElement('li');
     tile.className = 'tile';
     var art = document.createElement('div');
     art.className = 'tile-art';
-    art.innerHTML = renderBlock(b);
+    art.innerHTML = renderScene(s.scene, s.scene.alt || s.name);
     var name = document.createElement('div');
     name.className = 'tile-name';
-    name.textContent = b.name;
-    var src = document.createElement('div');
-    src.className = 'tile-src';
-    src.textContent = SOURCE[b.source] || b.source;
-    tile.append(art, name, src);
-    if (b.source !== 'builtin') {
-      var del = document.createElement('button');
-      del.type = 'button'; del.className = 'ghost small'; del.textContent = 'Delete';
-      del.setAttribute('aria-label', 'Delete ' + b.name);
-      del.addEventListener('click', async function () {
-        if (!confirm('Delete "' + b.name + '" from your library? Plans that use it will leave it out.')) { return; }
-        await deleteBlock(b.id);
-        await refreshLibrary();
-        if (card) { show(); }
-        $('status').textContent = 'Deleted ' + b.name + '.';
-      });
-      tile.appendChild(del);
-    }
-    grid.appendChild(tile);
+    name.textContent = (i + 1) + '. ' + s.name;
+    var text = document.createElement('p');
+    text.className = 'tile-src';
+    text.textContent = s.scene.chapter;
+    var del = document.createElement('button');
+    del.type = 'button'; del.className = 'ghost small'; del.textContent = 'Remove';
+    del.setAttribute('aria-label', 'Remove ' + s.name + ' from the story');
+    del.addEventListener('click', async function () {
+      if (!confirm('Remove "' + s.name + '" from your story? Its painting will be deleted from this browser.')) { return; }
+      await deleteScene(s.key);
+      if (page && page.key === s.key) { page = null; }
+      await refreshStory();
+      if (card) { show(); }
+      $('status').textContent = 'Removed ' + s.name + ' from the story.';
+    });
+    tile.append(art, name, text, del);
+    list.appendChild(tile);
   });
 }
-$('libBox').addEventListener('toggle', function () { if ($('libBox').open) { renderLibrary(); } });
+$('libBox').addEventListener('toggle', function () { if ($('libBox').open) { renderStory(); } });
 $('libExport').addEventListener('click', async function () {
   var data = await exportLibrary();
+  data.story = $('story').value;
   var url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   var a = document.createElement('a');
-  a.href = url; a.download = 'doodle-library-' + data.exportedAt.slice(0, 10) + '.json';
+  a.href = url; a.download = 'lantern-deep-story-' + data.exportedAt.slice(0, 10) + '.json';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-  $('status').textContent = 'Exported ' + data.blocks.length + ' blocks and ' + data.plans.length + ' plans.';
+  $('status').textContent = 'Exported ' + data.scenes.length + ' pages.';
 });
 $('libImport').addEventListener('click', function () { $('libFile').click(); });
 $('libFile').addEventListener('change', async function () {
@@ -266,15 +246,17 @@ $('libFile').addEventListener('change', async function () {
   $('libFile').value = '';
   if (!file) { return; }
   try {
-    var r = await importLibrary(JSON.parse(await file.text()));
-    await refreshLibrary();
-    if (card) { claudePlan = await loadPlan(card, face); show(); }
-    st.textContent = 'Imported ' + r.blocks + ' blocks and ' + r.plans + ' plans' + (r.skipped ? '; skipped ' + r.skipped + ' (older, duplicate or invalid)' : '') + '.';
+    var data = JSON.parse(await file.text());
+    var r = await importLibrary(data);
+    if (typeof data.story === 'string' && !$('story').value.trim()) { $('story').value = data.story.slice(0, 4000); $('story').dispatchEvent(new Event('input')); }
+    await refreshStory();
+    if (card) { page = await loadPage(card, face); show(); }
+    st.textContent = 'Imported ' + r.scenes + ' pages' + (r.skipped ? '; skipped ' + r.skipped + ' (older, duplicate or invalid)' : '') + '.';
   } catch (e) {
     st.textContent = e instanceof SyntaxError ? 'That file is not valid JSON.' : e.message;
   }
 });
-refreshLibrary().then(function () {
-  if (!persistent) { $('libNote').textContent = 'This browser is not saving the library (private window or blocked storage). Export before you close the tab.'; }
+refreshStory().then(function () {
+  if (!persistent) { $('libNote').textContent = 'This browser is not saving your story (private window or blocked storage). Export before you close the tab.'; }
 });
-window.__doodle = { drawArt: drawArt, renderPlan: renderPlan, lib: function () { return lib; } };
+window.__doodle = { drawArt: drawArt, renderScene: renderScene, story: function () { return story; } };

@@ -1,13 +1,11 @@
-/* ---------- the block library: built-ins in code, everything else in IndexedDB ----------
-   Stores: blocks (keyPath id) and plans (keyPath key = "<card id>:<face>"). Falls back to memory when
-   IndexedDB is unavailable (private windows, blocked storage), so generating still works. */
-import { BUILTINS } from './blocks.js';
-import { blockMap, normalizePlan } from './art.js';
-// The sanitizer (DOMPurify) loads only when blocks are saved or imported.
-function cleaner() { return import('./svg.js').then(function (m) { return m.sanitizeBlock; }); }
+/* ---------- the story: Claude's painted scenes, kept in IndexedDB in the order they were made ----------
+   Store: scenes (keyPath key = "<card id>:<face>"), { key, name, set, num, scene: { svg, alt, chapter }, model, at }.
+   Version 2 replaced v1's blocks and plans stores. Falls back to memory when IndexedDB is unavailable. */
+// The sanitizer (DOMPurify) loads only when scenes are saved or imported.
+function cleaner() { return import('./svg.js').then(function (m) { return m.sanitizeScene; }); }
 
-var DB = 'doodle-library', VERSION = 1, FORMAT = 'doodle-card-library';
-var mem = { blocks: {}, plans: {} };
+var DB = 'doodle-library', VERSION = 2, FORMAT = 'doodle-card-library';
+var mem = {};
 var opening = null;
 export var persistent = true;
 
@@ -16,8 +14,9 @@ function open() {
     opening = new Promise(function (resolve, reject) {
       var req = indexedDB.open(DB, VERSION);
       req.onupgradeneeded = function () {
-        req.result.createObjectStore('blocks', { keyPath: 'id' });
-        req.result.createObjectStore('plans', { keyPath: 'key' });
+        var db = req.result;
+        ['blocks', 'plans'].forEach(function (s) { if (db.objectStoreNames.contains(s)) { db.deleteObjectStore(s); } });
+        if (!db.objectStoreNames.contains('scenes')) { db.createObjectStore('scenes', { keyPath: 'key' }); }
       };
       req.onsuccess = function () { resolve(req.result); };
       req.onerror = function () { reject(req.error); };
@@ -25,97 +24,63 @@ function open() {
   }
   return opening;
 }
-function run(store, mode, fn) {
+function run(mode, fn) {
   return open().then(function (db) {
     if (!db) { return fn(null); }
     return new Promise(function (resolve, reject) {
-      var tx = db.transaction(store, mode), out;
-      Promise.resolve(fn(tx.objectStore(store))).then(function (v) { out = v; });
+      var tx = db.transaction('scenes', mode), out;
+      Promise.resolve(fn(tx.objectStore('scenes'))).then(function (v) { out = v; });
       tx.oncomplete = function () { resolve(out); };
       tx.onerror = tx.onabort = function () { reject(tx.error); };
     });
   });
 }
 function req(r) { return new Promise(function (resolve, reject) { r.onsuccess = function () { resolve(r.result); }; r.onerror = function () { reject(r.error); }; }); }
-function getAll(store) { return run(store, 'readonly', function (s) { return s ? req(s.getAll()) : Object.values(mem[store]); }); }
-function putAll(store, list) {
-  return run(store, 'readwrite', function (s) {
-    list.forEach(function (v) { if (s) { s.put(v); } else { mem[store][v.id || v.key] = v; } });
-    return list;
+function putAll(list) {
+  return run('readwrite', function (s) { list.forEach(function (v) { if (s) { s.put(v); } else { mem[v.key] = v; } }); return list; });
+}
+
+// Every saved page, oldest first: the order of the story.
+export function allScenes() {
+  return run('readonly', function (s) { return s ? req(s.getAll()) : Object.values(mem); })
+    .then(function (list) { return list.sort(function (a, b) { return (a.at || 0) - (b.at || 0); }); });
+}
+export function getScene(k) { return run('readonly', function (s) { return s ? req(s.get(k)) : mem[k]; }); }
+export function deleteScene(k) { return run('readwrite', function (s) { if (s) { s.delete(k); } else { delete mem[k]; } }); }
+
+function record(k, meta, svg, scene, model, at) {
+  return {
+    key: k, name: String(meta.name || '').slice(0, 120), set: String(meta.set || '').slice(0, 10), num: String(meta.num || '').slice(0, 10),
+    scene: { svg: svg, alt: String(scene.alt || '').slice(0, 300), chapter: String(scene.chapter || '').slice(0, 400) },
+    model: String(model || '').slice(0, 60), at: at
+  };
+}
+// Cleans and stores Claude's painting. Keeps the page's place in the story when it is repainted.
+export function saveScene(k, meta, scene, model) {
+  return Promise.all([cleaner(), getScene(k)]).then(function (r) {
+    var rec = record(k, meta, r[0](scene.svg), scene, model, r[1] ? r[1].at : Date.now());
+    return putAll([rec]).then(function () { return rec; });
   });
 }
-
-export function userBlocks() {
-  return getAll('blocks').then(function (list) { return list.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); }); });
-}
-// Built-ins first, then the user's blocks, newest first.
-export function allBlocks() { return userBlocks().then(function (list) { return BUILTINS.concat(list); }); }
-
-export function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'block'; }
-function freeId(id, taken) { var base = id, n = 2; while (taken[id]) { id = base + '-' + (n++); } taken[id] = true; return id; }
-
-// Cleans and stores new blocks. Returns { saved, ids } where ids maps each requested id to its stored id
-// (a clash with a built-in or an existing block gets a numeric suffix).
-export function saveBlocks(list, meta) {
-  return Promise.all([allBlocks(), cleaner()]).then(function (r) {
-    var existing = r[0], sanitizeBlock = r[1];
-    var taken = blockMap(existing), saved = [], ids = {};
-    list.forEach(function (b) {
-      try {
-        var clean = sanitizeBlock(b.svg, b.anchor);
-        var id = freeId(slug(b.id || b.name), taken);
-        ids[b.id] = id;
-        saved.push({
-          id: id, name: String(b.name || id).slice(0, 60), tags: (Array.isArray(b.tags) ? b.tags : []).map(String).slice(0, 8),
-          svg: clean.svg, anchor: clean.anchor, size: [200, 200], source: (meta && meta.source) || 'claude',
-          createdAt: Date.now(), forCard: meta && meta.forCard ? String(meta.forCard).slice(0, 120) : undefined
-        });
-      } catch (e) { /* a block that cannot be cleaned is dropped */ }
-    });
-    return putAll('blocks', saved).then(function () { return { saved: saved, ids: ids }; });
-  });
-}
-export function deleteBlock(id) {
-  return run('blocks', 'readwrite', function (s) { if (s) { s.delete(id); } else { delete mem.blocks[id]; } });
-}
-export function getPlan(k) {
-  return run('plans', 'readonly', function (s) { return s ? req(s.get(k)) : mem.plans[k]; });
-}
-export function savePlan(k, plan, model) { return putAll('plans', [{ key: k, plan: plan, model: model || '', at: Date.now() }]); }
 
 /* ---------- export / import ---------- */
 export function exportLibrary() {
-  return Promise.all([userBlocks(), getAll('plans')]).then(function (r) {
-    return { format: FORMAT, version: 1, exportedAt: new Date().toISOString(), blocks: r[0], plans: r[1] };
+  return allScenes().then(function (scenes) {
+    return { format: FORMAT, version: 2, exportedAt: new Date().toISOString(), scenes: scenes };
   });
 }
-// Merges an exported library. Every block is re-cleaned and every plan re-validated; on an id clash
-// the newer createdAt (blocks) or at (plans) wins.
+// Merges an exported story. Every painting is re-cleaned; on a key clash the copy saved later wins.
 export function importLibrary(data) {
-  if (!data || data.format !== FORMAT || data.version !== 1) { return Promise.reject(new Error('That file is not a Doodle Card Library export.')); }
+  if (!data || data.format !== FORMAT || data.version !== 2) { return Promise.reject(new Error('That file is not a Lantern Deep story export.')); }
   var skipped = 0;
-  return Promise.all([userBlocks(), cleaner()]).then(function (r0) {
-    var mine = r0[0], sanitizeBlock = r0[1];
-    var have = blockMap(mine), builtin = blockMap(BUILTINS), blocks = [];
-    (Array.isArray(data.blocks) ? data.blocks : []).forEach(function (b) {
-      var id = b && slug(b.id);
-      if (!id || builtin[id] || (have[id] && (have[id].createdAt || 0) >= (Number(b.createdAt) || 0))) { skipped++; return; }
-      try {
-        var clean = sanitizeBlock(b.svg, b.anchor);
-        var size = Array.isArray(b.size) && b.size.length === 2 ? b.size.map(function (v) { return Math.min(500, Math.max(1, Number(v) || 200)); }) : [200, 200];
-        blocks.push({ id: id, name: String(b.name || id).slice(0, 60), tags: (Array.isArray(b.tags) ? b.tags : []).map(String).slice(0, 8),
-          svg: clean.svg, anchor: clean.anchor, size: size, source: 'import', createdAt: Number(b.createdAt) || Date.now() });
-      } catch (e) { skipped++; }
+  return Promise.all([cleaner(), allScenes()]).then(function (r) {
+    var sanitizeScene = r[0], have = {}, out = [];
+    r[1].forEach(function (s) { have[s.key] = s; });
+    (Array.isArray(data.scenes) ? data.scenes : []).forEach(function (s) {
+      var at = Number(s && s.at) || 0;
+      if (!s || typeof s.key !== 'string' || s.key.length > 200 || !s.scene || (have[s.key] && have[s.key].at >= at)) { skipped++; return; }
+      try { out.push(record(s.key, s, sanitizeScene(s.scene.svg), s.scene, s.model, at || Date.now())); } catch (e) { skipped++; }
     });
-    return putAll('blocks', blocks).then(function () { return Promise.all([allBlocks(), getAll('plans')]); }).then(function (r) {
-      var lib = blockMap(r[0]), current = {}, plans = [];
-      r[1].forEach(function (p) { current[p.key] = p; });
-      (Array.isArray(data.plans) ? data.plans : []).forEach(function (p) {
-        var plan = p && typeof p.key === 'string' && p.key.length <= 200 && normalizePlan(p.plan, lib);
-        if (!plan || (current[p.key] && current[p.key].at >= (Number(p.at) || 0))) { skipped++; return; }
-        plans.push({ key: p.key, plan: plan, model: String(p.model || '').slice(0, 60), at: Number(p.at) || Date.now() });
-      });
-      return putAll('plans', plans).then(function () { return { blocks: blocks.length, plans: plans.length, skipped: skipped }; });
-    });
+    return putAll(out).then(function () { return { scenes: out.length, skipped: skipped }; });
   });
 }

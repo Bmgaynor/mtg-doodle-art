@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Doodle Card Maker</title>
+<title>Lantern Deep Card Maker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&family=Caveat+Brush&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Alegreya:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
 </head>
 <body>
 <div class="progress" id="progress" aria-hidden="true"></div>
 <main>
   <header>
-    <h1>Doodle Card Maker</h1>
-    <p class="sub">Paste a Scryfall link. Name, type line and rules text come straight from Scryfall; the art is a fresh doodle.</p>
+    <h1>Lantern Deep</h1>
+    <p class="sub">Proxy cards as pages of one story. Paste a Scryfall link: name, type line and rules text come straight from Scryfall, and the art is a new scene in which a small wanderer with a lantern meets the card.</p>
   </header>
   <section class="panel" aria-label="Card controls">
     <div>
@@ -26,15 +26,19 @@
     <div class="status" id="status" role="status" aria-live="polite">Paste a link and press Make card.</div>
     <div class="row">
       <div class="check"><input id="bw" type="checkbox"><label for="bw">Black and white filter</label></div>
-      <button id="reroll" type="button" class="ghost" disabled>Redraw doodle</button>
+      <button id="reroll" type="button" class="ghost" disabled>Repaint scene</button>
       <button id="flip" type="button" class="ghost" hidden>Flip face</button>
     </div>
     <div>
-      <label for="reprompt">Ideas for Claude (optional)</label>
-      <textarea id="reprompt" rows="2" placeholder="make it a dragon, mostly red"></textarea>
+      <label for="story">Your story (optional, kept in this browser)</label>
+      <textarea id="story" rows="3" placeholder="The wanderer is searching the drowned city for their lost sister. Every relic they find remembers her."></textarea>
+    </div>
+    <div>
+      <label for="reprompt">Ideas for this page (optional)</label>
+      <textarea id="reprompt" rows="2" placeholder="the dragon is asleep and the wanderer tiptoes past"></textarea>
     </div>
     <div class="row">
-      <button id="claudeDraw" type="button" disabled><span class="spinner" aria-hidden="true"></span><span>Draw with Claude</span></button>
+      <button id="claudeDraw" type="button" disabled><span class="spinner" aria-hidden="true"></span><span>Paint with Claude</span></button>
       <button id="claudeCancel" type="button" class="ghost" hidden>Cancel</button>
     </div>
     <details class="linkbox" id="linkBox">
@@ -57,16 +61,17 @@
       </div>
     </details>
     <details class="linkbox" id="libBox">
-      <summary>Block library <span class="muted" id="libCount"></span></summary>
+      <summary>Story so far <span class="muted" id="libCount"></span></summary>
       <div class="panel">
-        <p class="note">Claude builds each card's art from these blocks and draws new ones when a card needs them. Built-in blocks come from the Doodle Card Library; yours are saved in this browser. Export to back them up or share them.</p>
+        <p class="note">Every page Claude paints is saved here in order, with the chapter it wrote. Claude reads the last few chapters and your story when it paints the next card, so the pages follow on. Export to back the story up or share it.</p>
         <p class="note" id="libNote" role="status"></p>
         <div class="row">
-          <button id="libExport" type="button" class="ghost">Export library</button>
-          <button id="libImport" type="button" class="ghost">Import library</button>
+          <button id="libExport" type="button" class="ghost">Export story</button>
+          <button id="libImport" type="button" class="ghost">Import story</button>
           <input id="libFile" type="file" accept=".json,application/json" hidden>
         </div>
-        <ul class="tiles" id="libGrid" aria-label="Blocks"></ul>
+        <p class="note" id="libEmpty">No pages yet. Load a card and press Paint with Claude.</p>
+        <ol class="tiles" id="libGrid" aria-label="Pages"></ol>
       </div>
     </details>
   </section>
@@ -80,7 +85,7 @@
     <textarea id="fbText" class="code" rows="5" spellcheck="false" placeholder='{"object":"card", ...}'></textarea>
     <div class="row"><button id="fbUse" type="button">Use pasted card</button></div>
   </section>
-  <section class="stage" aria-label="Doodle card">
+  <section class="stage" aria-label="Card">
     <div class="frame">
       <div class="card" id="card">
         <div class="title"><div class="name" id="cName">Card name</div><div class="cost" id="cCost"></div></div>
@@ -91,13 +96,12 @@
       </div>
       <div class="skel" id="cardSkel" hidden aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="s4"></i></div>
     </div>
-    <div class="plan" id="planBox" hidden>
-      <div class="plan-title">Claude's plan</div>
-      <p class="plan-alt" id="planAlt"></p>
-      <ul class="plan-list" id="planList"></ul>
+    <div class="chapter" id="chapterBox" hidden>
+      <div class="chapter-num" id="chapterNum">Page</div>
+      <p class="chapter-text" id="chapterText"></p>
     </div>
   </section>
-  <footer class="foot">Card text comes from the Scryfall API. Magic: The Gathering is a trademark of Wizards of the Coast. Unofficial fan project, not endorsed by Scryfall or Wizards of the Coast. No Scryfall images are used or altered; the art is drawn by this page from the Doodle Card Library templates, which Claude can pick when you link your own Anthropic key.</footer>
+  <footer class="foot">Card text comes from the Scryfall API. Magic: The Gathering is a trademark of Wizards of the Coast. Unofficial fan project, not endorsed by Scryfall or Wizards of the Coast. No Scryfall images are used or altered; every scene is painted by this page, or by Claude when you link your own Anthropic key.</footer>
 </main>
 <script type="module" src="/src/main.js"></script>
 </body>
